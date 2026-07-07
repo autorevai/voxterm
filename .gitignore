@@ -1,0 +1,7 @@
+node_modules/
+out/
+*.vsix
+.DS_Store
+
+# Separate standalone menubar-app build, not part of the VS Code extension
+voxterm-os/
