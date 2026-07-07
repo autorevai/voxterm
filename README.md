@@ -1,77 +1,41 @@
-# VoxTerm
+# AutoRev Voice-to-Text
 
-Speech-to-text for VS Code. Press a key, talk, the transcript types into the focused terminal or editor. Pairs perfectly with Claude Code, Codex CLI, Aider, or any CLI that takes typed input.
+A native macOS dictation app. Press **⌥Space** anywhere, talk, press **⌥Space** again — your words type into whatever app you're in (Notes, browser, email, Slack, any text field). Powered by Groq Whisper.
 
-## Install
+It lives in your menu bar (🎙️ → 🔴 while recording) and works system-wide via a global hotkey.
 
-### Quick install (recommended)
+## Build it
 
-1. Download `voxterm.vsix` from the [latest release](https://github.com/autorevai/voxterm/releases/latest).
-2. In VS Code: open the Extensions panel → click the `...` menu → **Install from VSIX…** → pick the file.
-   (Or from a terminal: `code --install-extension voxterm.vsix`.)
-3. Reload the VS Code window.
-
-### Build from source
+Requires macOS, the Xcode command-line tools (`xcode-select --install`), and [ffmpeg](https://ffmpeg.org) (`brew install ffmpeg`).
 
 ```bash
-git clone https://github.com/autorevai/voxterm.git
-cd voxterm
-npm install
-npm run package
-code --install-extension voxterm.vsix --force
+./build.sh
 ```
 
-Then reload the VS Code window.
+That produces `AutoRev Voice-to-Text.app`. Move it to `/Applications`, double-click it, then grant it **Accessibility** and **Microphone** permission when macOS asks (Privacy & Security → Accessibility / Microphone).
 
-## Use
+## Set your Groq API key
 
-1. Put focus on the terminal running your CLI agent, or any editor.
-2. Press `⌘⇧;` (mac) / `Ctrl+Shift+;` (win/linux), or `⌘K ⌘M` chord, or click the mic icon in the status bar.
-3. Status bar flips red. Talk.
-4. Press the same key again. Spinner shows, then the transcript gets typed into the target.
+Get a free key at https://console.groq.com/keys, then save it to `~/.voxterm/config.json`:
 
-First use triggers the macOS microphone permission prompt. Click Allow once and you're set.
+```json
+{ "groqApiKey": "gsk_your_key_here" }
+```
 
-## Providers
+## How it works
 
-| Provider | How it works | Accuracy | Pros / cons |
-| --- | --- | --- | --- |
-| `native` (default) | Shells to `ffmpeg` for mic capture, then Groq `whisper-large-v3-turbo` | Excellent | Needs `ffmpeg` + Groq key. Reliable on macOS even when webviews can't access mic. |
-| `web` | Browser `webkitSpeechRecognition` in a webview | Okay | Free, streams live. Often blocked by VS Code webview sandbox on macOS. |
-| `groq` | Webview `MediaRecorder` → Groq Whisper | Excellent | Needs webview mic access (see `web` caveat). |
+`main.m` is the whole app (~250 lines of Objective-C):
 
-Switch with the command palette → `VoxTerm: Choose Provider`.
+1. A `CGEventTap` captures the global ⌥Space hotkey.
+2. `ffmpeg` records the mic to a temp WAV.
+3. The WAV is sent to Groq Whisper (`whisper-large-v3-turbo`) for transcription.
+4. The transcript is pasted into the focused app via the clipboard + ⌘V.
 
-## Settings
+## Distribution notes
 
-| Key | Default | Purpose |
-| --- | --- | --- |
-| `voxterm.target` | `auto` | Where text goes: `auto` / `terminal` / `editor` |
-| `voxterm.provider` | `native` | `native` / `web` / `groq` |
-| `voxterm.language` | `en-US` | BCP-47 tag for Web Speech |
-| `voxterm.groqApiKey` | — | Required for `native` and `groq` |
-| `voxterm.groqModel` | `whisper-large-v3-turbo` | Any Groq audio model |
-| `voxterm.autoSubmit` | `false` | Press Enter after each utterance in the terminal |
-| `voxterm.streamInterim` | `true` | Live interim results in editor mode |
-| `voxterm.trailingSpace` | `true` | Append a space after each utterance |
-
-## Requirements
-
-- Native provider: `ffmpeg` (mac: `brew install ffmpeg`, linux: `apt install ffmpeg`, win: download or `winget install ffmpeg`).
-- Groq API key: https://console.groq.com/keys (free tier is generous for dictation).
-
-## Troubleshooting
-
-- **Nothing happens on toggle** → run `VoxTerm: Show Logs`, check the Output panel.
-- **"ffmpeg not found"** → `brew install ffmpeg`, then reload the window.
-- **macOS no mic prompt** → System Settings → Privacy & Security → Microphone → add Visual Studio Code. Then reload.
-- **Groq 401** → key is missing or wrong. `VoxTerm: Set Groq API Key`.
-- **Transcript cut short on first-ever recording** → macOS TCC dialog blocked ffmpeg for a second. Start a fresh session; it's instant after the first grant.
-
-## Privacy
-
-Audio only leaves your machine when provider is `native` or `groq` (sent to `api.groq.com`). In `web` mode audio goes to Google's Web Speech servers via Chromium. No telemetry.
+- The build script **ad-hoc signs** the app — that's fine for running on your own Mac.
+- To share it so it "just works" on **other** Macs (no security warnings, permissions grant cleanly), sign it with an **Apple Developer ID** certificate and notarize it (requires an Apple Developer account, $99/yr).
 
 ## License
 
-MIT.
+MIT © Chris DiYanni
