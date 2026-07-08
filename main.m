@@ -2,10 +2,14 @@
 // Owns the global hotkey itself (via CGEventTap) so macOS shows THIS app's
 // name in Privacy > Accessibility, and records the mic itself so it shows in
 // Privacy > Microphone. Pipeline: hotkey -> ffmpeg record -> Groq Whisper -> paste.
+//
+// Built by AutoRev (https://autorev.ai). Bring your own free Groq key.
 #import <Cocoa/Cocoa.h>
 #import <Carbon/Carbon.h>
 
 static NSString *kGroqModel = @"whisper-large-v3-turbo";
+static NSString *kAutoRevURL = @"https://autorev.ai";
+static NSString *kGroqKeysURL = @"https://console.groq.com/keys";
 
 @interface AppDelegate : NSObject <NSApplicationDelegate>
 @property (strong) NSStatusItem *statusItem;
@@ -20,18 +24,38 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
 
 @implementation AppDelegate
 
+// Where we store the user's Groq key. New clean location, with a fallback to
+// the legacy path so existing installs keep working.
+- (NSString *)configPath {
+    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/AutoRev Voice-to-Text"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return [dir stringByAppendingPathComponent:@"config.json"];
+}
+
+- (NSString *)keyFromFile:(NSString *)path {
+    NSData *d = [NSData dataWithContentsOfFile:path];
+    if (!d) return nil;
+    NSDictionary *j = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+    NSString *k = j[@"groqApiKey"];
+    return k.length ? k : nil;
+}
+
 - (NSString *)loadGroqKey {
-    // Reuse the key already saved for the tool, if present.
-    NSString *cfgPath = [NSHomeDirectory() stringByAppendingPathComponent:@".voxterm/config.json"];
-    NSData *d = [NSData dataWithContentsOfFile:cfgPath];
-    if (d) {
-        NSDictionary *j = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
-        NSString *k = j[@"groqApiKey"];
-        if (k.length) return k;
-    }
+    NSString *k = [self keyFromFile:[self configPath]];
+    if (k) return k;
+    // Legacy fallback (older installs saved here).
+    k = [self keyFromFile:[NSHomeDirectory() stringByAppendingPathComponent:@".voxterm/config.json"]];
+    if (k) return k;
     char *env = getenv("GROQ_API_KEY");
     if (env) return [NSString stringWithUTF8String:env];
     return nil;
+}
+
+- (void)saveGroqKey:(NSString *)key {
+    NSDictionary *j = @{ @"groqApiKey": key ?: @"", @"groqModel": kGroqModel };
+    NSData *d = [NSJSONSerialization dataWithJSONObject:j options:NSJSONWritingPrettyPrinted error:nil];
+    [d writeToFile:[self configPath] atomically:YES];
+    self.groqKey = key;
 }
 
 - (NSString *)ffmpegPath {
@@ -55,18 +79,50 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
     NSMenu *menu = [[NSMenu alloc] init];
     [menu addItemWithTitle:@"AutoRev Voice-to-Text" action:nil keyEquivalent:@""];
     [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItemWithTitle:@"Press ⌥Space to dictate" action:nil keyEquivalent:@""];
+    [menu addItemWithTitle:@"Press ⌥Space anywhere to dictate" action:nil keyEquivalent:@""];
+    [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItemWithTitle:@"About AutoRev Voice-to-Text" action:@selector(showWelcome) keyEquivalent:@""];
+    [menu addItemWithTitle:@"Set Groq API Key…" action:@selector(promptForKey) keyEquivalent:@""];
+    [menu addItemWithTitle:@"Get a Free Groq Key ↗" action:@selector(openGroqKeys) keyEquivalent:@""];
+    [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItemWithTitle:@"Built by AutoRev.ai ↗" action:@selector(openAutoRev) keyEquivalent:@""];
     [menu addItem:[NSMenuItem separatorItem]];
     [menu addItemWithTitle:@"Quit" action:@selector(quit) keyEquivalent:@"q"];
     self.statusItem.menu = menu;
 
-    // Global keyboard tap for the hotkey. This is what registers THIS app in
-    // Accessibility. If not yet trusted, prompt and keep retrying.
+    // Accessibility (for the global hotkey). Prompt + retry until granted.
     if (!AXIsProcessTrusted()) {
         NSDictionary *opts = @{ (__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES };
         AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opts);
     }
     [self installTap];
+
+    // First-run onboarding: branded welcome once, then key prompt if needed.
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 0.6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (![ud boolForKey:@"welcomed"]) {
+            [self showWelcome];
+            [ud setBool:YES forKey:@"welcomed"];
+        }
+        if (!self.groqKey.length) { [self promptForKey]; }
+    });
+}
+
+- (void)showWelcome {
+    NSAlert *a = [[NSAlert alloc] init];
+    a.messageText = @"AutoRev Voice-to-Text";
+    a.informativeText =
+        @"Free, from the team at AutoRev.ai.\n\n"
+        @"AutoRev is the AI studio building an AI workforce for home and trade "
+        @"service businesses. Voice, SMS, and booking AI that answers every call "
+        @"and books more jobs, day and night.\n\n"
+        @"We also believe great tools should make everyone faster, so this one is "
+        @"free. Press Option-Space (⌥Space) anywhere, talk, and your words appear "
+        @"right where you are typing.\n\nEnjoy.";
+    [a addButtonWithTitle:@"Get Started"];
+    [a addButtonWithTitle:@"Learn about AutoRev ↗"];
+    NSModalResponse r = [a runModal];
+    if (r == NSAlertSecondButtonReturn) { [self openAutoRev]; }
 }
 
 - (void)installTap {
@@ -75,7 +131,6 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
                                        kCGEventTapOptionDefault, mask, tapCallback,
                                        (__bridge void *)self);
     if (!t) {
-        // No Accessibility yet — retry shortly (user is granting it).
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
                        dispatch_get_main_queue(), ^{ [self installTap]; });
         return;
@@ -87,8 +142,32 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
 }
 
 - (void)quit { [NSApp terminate:nil]; }
+- (void)openAutoRev { [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:kAutoRevURL]]; }
+- (void)openGroqKeys { [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:kGroqKeysURL]]; }
+
+- (void)promptForKey {
+    NSAlert *a = [[NSAlert alloc] init];
+    a.messageText = @"Set your Groq API Key";
+    a.informativeText = @"AutoRev Voice-to-Text uses Groq's free Whisper API to transcribe your speech. Paste your key below — get one free at console.groq.com/keys.";
+    [a addButtonWithTitle:@"Save"];
+    [a addButtonWithTitle:@"Get a Free Key"];
+    [a addButtonWithTitle:@"Cancel"];
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 320, 24)];
+    field.placeholderString = @"gsk_…";
+    field.stringValue = self.groqKey ?: @"";
+    a.accessoryView = field;
+    [[a window] setInitialFirstResponder:field];
+    NSModalResponse r = [a runModal];
+    if (r == NSAlertFirstButtonReturn) {
+        NSString *k = [field.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (k.length) [self saveGroqKey:k];
+    } else if (r == NSAlertSecondButtonReturn) {
+        [self openGroqKeys];
+    }
+}
 
 - (void)toggle {
+    if (!self.groqKey.length) { [self promptForKey]; return; }
     if (!self.listening) { [self startRecording]; }
     else { [self stopAndTranscribe]; }
 }
@@ -132,7 +211,7 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
 }
 
 - (void)transcribe:(NSData *)audio {
-    if (!self.groqKey) { NSLog(@"no Groq key"); return; }
+    if (!self.groqKey) { return; }
     NSString *boundary = [@"----AutoRev" stringByAppendingString:[[NSUUID UUID] UUIDString]];
     NSMutableData *body = [NSMutableData data];
     void (^add)(NSString *) = ^(NSString *s){ [body appendData:[s dataUsingEncoding:NSUTF8StringEncoding]]; };
@@ -154,7 +233,6 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
         NSString *text = j[@"text"];
         text = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if (!text.length) return;
-        // Drop common Whisper silence-hallucinations.
         NSSet *junk = [NSSet setWithArray:@[@"you", @"bye", @"bye.", @".", @"thank you", @"thanks for watching", @"thank you."]];
         if ([junk containsObject:[text lowercaseString]]) { NSLog(@"dropped hallucination: %@", text); return; }
         [self paste:[text stringByAppendingString:@" "]];
@@ -205,7 +283,7 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         NSApplication *app = [NSApplication sharedApplication];
-        [app setActivationPolicy:NSApplicationActivationPolicyAccessory]; // menu-bar only, no Dock icon
+        [app setActivationPolicy:NSApplicationActivationPolicyAccessory]; // menu-bar only
         AppDelegate *d = [[AppDelegate alloc] init];
         app.delegate = d;
         [app run];
