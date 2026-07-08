@@ -148,13 +148,18 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
 
 - (void)promptForKey {
     NSAlert *a = [[NSAlert alloc] init];
-    a.messageText = @"Set your Groq API Key";
-    a.informativeText = @"AutoRev Voice-to-Text uses Groq's free Whisper API to transcribe your speech. Paste your key below — get one free at console.groq.com/keys.";
+    a.messageText = @"One quick setup step";
+    a.informativeText =
+        @"To turn your voice into text, AutoRev Voice-to-Text uses Groq's free Whisper AI. You just need a free key (takes about a minute):\n\n"
+        @"1. Click “Get a Free Key” below → sign in with Google\n"
+        @"2. Click “Create API Key,” copy the key it gives you\n"
+        @"3. Come back here, paste it, and click Save\n\n"
+        @"The free tier is plenty for everyday dictation.";
     [a addButtonWithTitle:@"Save"];
-    [a addButtonWithTitle:@"Get a Free Key"];
-    [a addButtonWithTitle:@"Cancel"];
+    [a addButtonWithTitle:@"Get a Free Key ↗"];
+    [a addButtonWithTitle:@"Later"];
     NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 320, 24)];
-    field.placeholderString = @"gsk_…";
+    field.placeholderString = @"paste your key here (starts with gsk_…)";
     field.stringValue = self.groqKey ?: @"";
     a.accessoryView = field;
     [[a window] setInitialFirstResponder:field];
@@ -162,8 +167,11 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
     if (r == NSAlertFirstButtonReturn) {
         NSString *k = [field.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if (k.length) [self saveGroqKey:k];
+        else { [self openGroqKeys]; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1.5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self promptForKey]; }); }
     } else if (r == NSAlertSecondButtonReturn) {
+        // Open the Groq keys page, then reopen this dialog so they can paste when back.
         [self openGroqKeys];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1.5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self promptForKey]; });
     }
 }
 
