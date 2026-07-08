@@ -9,7 +9,7 @@ BIN="AutoRev Voice-to-Text"
 
 echo "==> compiling native binary"
 clang main.m -fobjc-arc \
-  -framework Cocoa -framework Carbon -framework ApplicationServices \
+  -framework Cocoa -framework Carbon -framework ApplicationServices -framework AVFoundation \
   -o "$BIN"
 
 echo "==> assembling app bundle"

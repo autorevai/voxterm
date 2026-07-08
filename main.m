@@ -6,6 +6,7 @@
 // Built by AutoRev (https://autorev.ai). Bring your own free Groq key.
 #import <Cocoa/Cocoa.h>
 #import <Carbon/Carbon.h>
+#import <AVFoundation/AVFoundation.h>
 
 static NSString *kGroqModel = @"whisper-large-v3-turbo";
 static NSString *kAutoRevURL = @"https://autorev.ai";
@@ -14,7 +15,7 @@ static NSString *kGroqKeysURL = @"https://console.groq.com/keys";
 @interface AppDelegate : NSObject <NSApplicationDelegate>
 @property (strong) NSStatusItem *statusItem;
 @property (assign) CFMachPortRef tap;
-@property (strong) NSTask *ffmpeg;
+@property (strong) AVAudioRecorder *recorder;
 @property (strong) NSString *wavPath;
 @property (assign) BOOL listening;
 @property (strong) NSString *groqKey;
@@ -58,13 +59,6 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
     self.groqKey = key;
 }
 
-- (NSString *)ffmpegPath {
-    for (NSString *p in @[@"/opt/homebrew/bin/ffmpeg", @"/usr/local/bin/ffmpeg", @"/usr/bin/ffmpeg"]) {
-        if ([[NSFileManager defaultManager] isExecutableFileAtPath:p]) return p;
-    }
-    return nil;
-}
-
 - (void)setTitleIcon:(BOOL)active {
     dispatch_async(dispatch_get_main_queue(), ^{
         self.statusItem.button.title = active ? @"🔴" : @"🎙️";
@@ -96,6 +90,9 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
         AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opts);
     }
     [self installTap];
+
+    // Ask for microphone access up front (native recording needs it).
+    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted){ (void)granted; }];
 
     // First-run onboarding: branded welcome once, then key prompt if needed.
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
@@ -182,18 +179,25 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
 }
 
 - (void)startRecording {
-    NSString *ff = [self ffmpegPath];
-    if (!ff) { NSLog(@"ffmpeg not found"); return; }
     self.wavPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
                     [NSString stringWithFormat:@"autorev-%.0f.wav", [[NSDate date] timeIntervalSince1970]*1000]];
-    NSTask *task = [[NSTask alloc] init];
-    task.launchPath = ff;
-    task.arguments = @[@"-hide_banner", @"-loglevel", @"error", @"-nostdin", @"-y",
-                       @"-f", @"avfoundation", @"-i", @":default",
-                       @"-ac", @"1", @"-ar", @"16000", @"-sample_fmt", @"s16", self.wavPath];
-    task.standardInput = [NSPipe pipe];
-    @try { [task launch]; } @catch (NSException *e) { NSLog(@"ffmpeg launch failed: %@", e); return; }
-    self.ffmpeg = task;
+    // Native macOS recording (AVFoundation) — no ffmpeg dependency. 16kHz mono
+    // 16-bit PCM WAV, exactly what Groq Whisper wants.
+    NSDictionary *settings = @{
+        AVFormatIDKey:            @(kAudioFormatLinearPCM),
+        AVSampleRateKey:          @16000.0,
+        AVNumberOfChannelsKey:    @1,
+        AVLinearPCMBitDepthKey:   @16,
+        AVLinearPCMIsFloatKey:    @NO,
+        AVLinearPCMIsBigEndianKey:@NO,
+    };
+    NSError *err = nil;
+    self.recorder = [[AVAudioRecorder alloc] initWithURL:[NSURL fileURLWithPath:self.wavPath] settings:settings error:&err];
+    if (!self.recorder || ![self.recorder record]) {
+        NSLog(@"recorder failed to start: %@", err);
+        self.recorder = nil;
+        return;
+    }
     self.listening = YES;
     [self setTitleIcon:YES];
     [[NSSound soundNamed:@"Pop"] play];
@@ -202,16 +206,10 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
 - (void)stopAndTranscribe {
     self.listening = NO;
     [self setTitleIcon:NO];
-    NSTask *task = self.ffmpeg;
     NSString *wav = self.wavPath;
-    self.ffmpeg = nil;
-    if (task.running) {
-        @try { [[task.standardInput fileHandleForWriting] writeData:[@"q" dataUsingEncoding:NSUTF8StringEncoding]]; } @catch (__unused NSException *e) {}
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 0.3 * NSEC_PER_SEC), dispatch_get_global_queue(0,0), ^{
-            if (task.running) [task terminate];
-        });
-    }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 0.5 * NSEC_PER_SEC), dispatch_get_global_queue(0,0), ^{
+    [self.recorder stop];
+    self.recorder = nil;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 0.25 * NSEC_PER_SEC), dispatch_get_global_queue(0,0), ^{
         NSData *audio = [NSData dataWithContentsOfFile:wav];
         [[NSFileManager defaultManager] removeItemAtPath:wav error:nil];
         if (audio.length < 6000) { NSLog(@"audio too short"); return; }
