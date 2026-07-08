@@ -113,12 +113,13 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
     a.messageText = @"AutoRev Voice-to-Text";
     a.informativeText =
         @"Free, from the team at AutoRev.ai.\n\n"
-        @"AutoRev is the AI studio building an AI workforce for home and trade "
-        @"service businesses. Voice, SMS, and booking AI that answers every call "
-        @"and books more jobs, day and night.\n\n"
-        @"We also believe great tools should make everyone faster, so this one is "
-        @"free. Press Option-Space (⌥Space) anywhere, talk, and your words appear "
-        @"right where you are typing.\n\nEnjoy.";
+        @"AutoRev is the AI studio behind one of the leading AI platforms for home "
+        @"and trade service businesses. Our AI answers every call, texts leads "
+        @"back, books jobs, and even builds estimates and invoices, so businesses "
+        @"close more deals faster, day and night.\n\n"
+        @"We also believe in open tools that make everyone more efficient, so this "
+        @"one is free. Press Option-Space (⌥Space) anywhere, talk, and your words "
+        @"appear right where you are typing.\n\nEnjoy.";
     [a addButtonWithTitle:@"Get Started"];
     [a addButtonWithTitle:@"Learn about AutoRev ↗"];
     NSModalResponse r = [a runModal];
