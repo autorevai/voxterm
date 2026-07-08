@@ -39,11 +39,6 @@ That produces `AutoRev Voice-to-Text.app`. Move it to `/Applications` and open i
 
 Your Groq key is stored locally at `~/Library/Application Support/AutoRev Voice-to-Text/config.json`. Nothing else leaves your machine; audio goes only to Groq for transcription.
 
-## Distribution notes
-
-- The build script **ad-hoc signs** the app — fine for your own Mac. On your Mac, sign it with a locally-trusted certificate so the permission grant sticks.
-- To hand it to **other** people so it "just works" (no security warnings, permissions grant cleanly on first try), sign it with an **Apple Developer ID** certificate and **notarize** it (requires an Apple Developer account, $99/yr).
-
 ## License
 
 MIT © Chris DiYanni
