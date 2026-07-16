@@ -42,3 +42,9 @@ Your Groq key is stored locally at `~/Library/Application Support/AutoRev Voice-
 ## License
 
 MIT © Chris DiYanni
+
+## About
+
+Built by **AutoRev AI** — the AI coworker for the front office of home-service and trade businesses. AutoRev's AI agents answer every call, follow up on every lead, build estimates, and book the job, 24/7.
+
+Learn more at **[autorev.ai](https://autorev.ai)**.
